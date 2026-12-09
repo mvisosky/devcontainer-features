@@ -1,0 +1,70 @@
+name: Test Features
+
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "test/**"
+      - ".github/workflows/test.yaml"
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-features:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: antigravity-cli (Debian Bookworm)
+            feature: antigravity-cli
+            base_image: mcr.microsoft.com/devcontainers/base:bookworm
+            extra_args: --skip-scenarios
+          - name: antigravity-cli (Ubuntu Noble)
+            feature: antigravity-cli
+            base_image: mcr.microsoft.com/devcontainers/base:ubuntu
+            extra_args: --skip-scenarios
+          - name: squad-cli (Bookworm + Ubuntu Noble scenario)
+            feature: squad-cli
+            base_image: mcr.microsoft.com/devcontainers/javascript-node:22-bookworm
+            extra_args: ""
+    name: Test ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Dev Container CLI
+        run: npm install -g @devcontainers/cli
+
+      - name: Run feature tests
+        run: |
+          chmod +x src/*/install.sh test/*/*.sh
+          devcontainer features test \
+            --project-folder . \
+            --features "${{ matrix.feature }}" \
+            --base-image "${{ matrix.base_image }}" \
+            --skip-duplicated ${{ matrix.extra_args }}
+
+  test-global-scenarios:
+    name: Test Combined Global Scenarios
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Dev Container CLI
+        run: npm install -g @devcontainers/cli
+
+      - name: Run global scenario tests
+        run: |
+          chmod +x src/*/install.sh test/*/*.sh
+          devcontainer features test --global-scenarios-only .

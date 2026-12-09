@@ -1,0 +1,9 @@
+# Normalize shell scripts and container config to LF so Linux Dev Containers
+# never hit Windows CRLF errors on bind mounts.
+* text=auto eol=lf
+*.sh text eol=lf
+Dockerfile text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf

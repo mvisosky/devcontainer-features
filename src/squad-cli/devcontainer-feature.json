@@ -1,0 +1,21 @@
+{
+  "id": "squad-cli",
+  "version": "2.0.0",
+  "name": "Copilot Squad CLI (squad)",
+  "description": "Installs @bradygaster/squad-cli globally via npm for repo-native multi-agent teams.",
+  "documentationURL": "https://github.com/bradygaster/squad",
+  "options": {
+    "version": {
+      "type": "string",
+      "proposals": [
+        "2.0.0",
+        "latest"
+      ],
+      "default": "2.0.0",
+      "description": "Version of @bradygaster/squad-cli to install (semver or 'latest'). Defaults to the feature's pinned upstream CLI version."
+    }
+  },
+  "installsAfter": [
+    "ghcr.io/devcontainers/features/node"
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "antigravity_and_squad": {
+    "name": "Antigravity CLI + Squad CLI on Debian Bookworm (Node 22 image)",
+    "image": "mcr.microsoft.com/devcontainers/javascript-node:22-bookworm",
+    "features": {
+      "ghcr.io/devcontainers/features/github-cli:1": {},
+      "ghcr.io/devcontainers/features/copilot-cli:1": {},
+      "antigravity-cli": {},
+      "squad-cli": {}
+    }
+  },
+  "antigravity_and_squad_ubuntu": {
+    "name": "Antigravity CLI + Squad CLI on Ubuntu Noble (Node 22 feature)",
+    "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+    "features": {
+      "ghcr.io/devcontainers/features/node:1": {
+        "version": "22"
+      },
+      "ghcr.io/devcontainers/features/github-cli:1": {},
+      "ghcr.io/devcontainers/features/copilot-cli:1": {},
+      "antigravity-cli": {},
+      "squad-cli": {}
+    }
+  }
+}

@@ -1,0 +1,119 @@
+# Dev Container Features: Antigravity CLI & Squad CLI
+
+This repository maintains, validates, and publishes two standalone [Dev Container Features](https://containers.dev/implementors/features/) whose versions track their upstream CLIs 1:1:
+
+| Feature | Source | Upstream CLI | Description |
+| :--- | :--- | :--- | :--- |
+| `antigravity-cli` | [`src/antigravity-cli`](src/antigravity-cli) | Google Antigravity CLI (`agy`) | Installs `agy` into `/usr/local/bin` (SHA-512 verified against `pinned-manifests.json`) plus optional Linux keyring utilities (`dbus-x11`, `libsecret-tools`). |
+| `squad-cli` | [`src/squad-cli`](src/squad-cli) | [`@bradygaster/squad-cli`](https://www.npmjs.com/package/@bradygaster/squad-cli) | Installs `@bradygaster/squad-cli` (`squad`) globally via `npm` (requires Node.js ≥ 22.5.0). |
+
+---
+
+## Using Published Features
+
+Each feature is published independently to GitHub Container Registry (`ghcr.io`) with tags matching its upstream CLI version (`:<major>.<minor>.<patch>`, `:<major>.<minor>`, `:<major>`, and `:latest`):
+
+```json
+{
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:22-bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/github-cli:1": {},
+    "ghcr.io/devcontainers/features/copilot-cli:1": {},
+    "ghcr.io/<owner>/<repo>/antigravity-cli:1": {},
+    "ghcr.io/<owner>/<repo>/squad-cli:2": {}
+  }
+}
+```
+
+### Updating a Consuming Repo
+
+- **Tracking a major tag** (e.g., `antigravity-cli:1`, `squad-cli:2`): No file edits needed—run **Dev Containers: Rebuild Without Cache** in VS Code to pull the newly published tag.
+- **Pinned to an exact tag** (e.g., `antigravity-cli:1.5.26`, `squad-cli:2.0.0`): Bump the tag in that repo's `devcontainer.json` and rebuild the container.
+- **Always tracking upstream latest at build time**: Pass `{ "version": "latest" }` as the feature option and rebuild without cache.
+
+---
+
+## PR-Gated GitOps Release Flow
+
+Git is the single source of truth for both features. Nothing is published to `ghcr.io` until its version bump PR is reviewed and merged into `main`:
+
+```mermaid
+flowchart LR
+    SCHED["Daily Schedule / Manual Check<br/>(check-upstream.yml)"] -->|New upstream CLI found| PR["Open / Update Bump PR<br/>(bump/antigravity-cli or bump/squad-cli)"]
+    PR -->|PR check| TEST1["Test Features<br/>(test.yaml: Bookworm + Ubuntu)"]
+    TEST1 -->|Human review and merge| MERGE["Push to main"]
+    MERGE --> REL["Release Features<br/>(release.yaml: test + devcontainers/action)"]
+    REL --> PUB["Publish Collection to GHCR<br/>(skips unchanged versions)"]
+```
+
+### Workflows
+
+This repository follows the [`devcontainers/feature-starter`](https://github.com/devcontainers/feature-starter) workflow pattern (`test.yaml` + `release.yaml`), plus one lightweight upstream version checker:
+
+- [`.github/workflows/test.yaml`](.github/workflows/test.yaml)
+  - Runs on pull requests (and is reused by `release.yaml` via `workflow_call`).
+  - Tests `antigravity-cli` on Debian Bookworm & Ubuntu Noble, `squad-cli` on Bookworm (Node 22) & Ubuntu Noble (`node:1` feature scenario), and the combined `test/_global/scenarios.json` suite (`antigravity-cli` + `squad-cli` + `github-cli` + `copilot-cli` + `squad init --client antigravity,copilot`).
+- [`.github/workflows/release.yaml`](.github/workflows/release.yaml)
+  - Runs on pushes to `main`/`master` touching `src/**` (or manual dispatch).
+  - Runs `test.yaml`, then publishes `./src` as a single collection using the official [`devcontainers/action@v1`](https://github.com/devcontainers/action) (keeping `devcontainer-collection.json` complete and automatically skipping whichever feature version is already in GHCR).
+- [`.github/workflows/check-upstream.yml`](.github/workflows/check-upstream.yml)
+  - Runs daily at `06:00 UTC` (or manual dispatch, optionally targeting one feature or a specific `squad_version`).
+  - Checks upstream `agy` manifests (`https://antigravity.google/cli/install.sh`) and `@bradygaster/squad-cli` on npm, updates `src/<feature>/devcontainer-feature.json` (and `pinned-manifests.json` for `antigravity-cli`), and opens/updates a bump PR (`bump/antigravity-cli` or `bump/squad-cli`).
+
+---
+
+## One-Time GitHub Repository Setup
+
+1. **Allow GitHub Actions to open pull requests** *(required for `check-upstream.yml`)*:
+   - Go to **Settings → Actions → General → Workflow permissions**.
+   - Enable **Allow GitHub Actions to create and approve pull requests** and save.
+2. **Recommended: Trigger PR checks automatically on bot-opened PRs**:
+   - Pull requests created with the default `GITHUB_TOKEN` do not trigger `on: pull_request` workflows (`release.yaml` still runs `test.yaml` before publishing on merge).
+   - To run `test.yaml` automatically on bump PRs before merging, create a fine-grained PAT or GitHub App token with `Contents: Read and write` and `Pull requests: Read and write`, and save it as a repository secret named **`PR_AUTOMATION_TOKEN`**.
+3. **Optional: Make published GHCR packages public**:
+   - After the first publish to `ghcr.io`, open each package under your GitHub account/org **Packages → Package settings → Change visibility** if external/public repos need unauthenticated access.
+
+---
+
+## Running Workflows Manually
+
+From the GitHub **Actions** tab:
+
+- **Check Upstream CLI Versions** (`check-upstream.yml`) — Immediately check `all`, `antigravity-cli`, or `squad-cli` (with an optional `squad_version`) and open/update a bump PR if newer.
+- **Test Features** (`test.yaml`) — Run the full Bookworm + Ubuntu Noble test matrix on demand.
+- **Release Features** (`release.yaml`) — Test and publish all features in `./src` whose committed versions are not yet in GHCR (useful for the initial publish).
+
+---
+
+## Validating Features Locally in the Test Dev Container
+
+You do not need Node.js installed on your host machine. Open this repository in VS Code and run **Dev Containers: Reopen in Container** (`.devcontainer/devcontainer.json` provides Node 22, `@devcontainers/cli`, and Docker-in-Docker).
+
+Inside the test Dev Container terminal:
+
+```bash
+# Test antigravity-cli on Debian Bookworm and Ubuntu Noble
+devcontainer features test \
+  --features antigravity-cli \
+  --base-image mcr.microsoft.com/devcontainers/base:bookworm \
+  --skip-scenarios \
+  --skip-duplicated \
+  .
+
+devcontainer features test \
+  --features antigravity-cli \
+  --base-image mcr.microsoft.com/devcontainers/base:ubuntu \
+  --skip-scenarios \
+  --skip-duplicated \
+  .
+
+# Test squad-cli on Debian Bookworm (Node 22 image) + Ubuntu Noble (via Node 22 feature scenario)
+devcontainer features test \
+  --features squad-cli \
+  --base-image mcr.microsoft.com/devcontainers/javascript-node:22-bookworm \
+  --skip-duplicated \
+  .
+
+# Test both features together on Bookworm and Ubuntu Noble (plus github-cli, copilot-cli, and squad init)
+devcontainer features test --global-scenarios-only .
+```

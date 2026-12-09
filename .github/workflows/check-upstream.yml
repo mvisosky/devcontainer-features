@@ -1,0 +1,178 @@
+name: Check Upstream CLI Versions
+
+on:
+  schedule:
+    # Check daily at 06:00 UTC for new upstream CLI releases
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+    inputs:
+      feature:
+        description: "Which feature to check"
+        type: choice
+        default: all
+        options:
+          - all
+          - antigravity-cli
+          - squad-cli
+      squad_version:
+        description: "Specific @bradygaster/squad-cli version to target (default: latest)"
+        type: string
+        default: "latest"
+
+concurrency:
+  group: check-upstream
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  antigravity-cli:
+    if: github.event_name == 'schedule' || inputs.feature == 'all' || inputs.feature == 'antigravity-cli'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check upstream Antigravity CLI version
+        id: check
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          current_version="$(jq -r '.version' src/antigravity-cli/devcontainer-feature.json)"
+          installer="$(curl -fsSL https://antigravity.google/cli/install.sh)"
+          base_url="$(printf '%s\n' "${installer}" | sed -n 's/^DOWNLOAD_BASE_URL="\([^"]*\)"/\1/p' | head -n 1)"
+          if [ -z "${base_url}" ]; then
+            echo "ERROR: Could not extract DOWNLOAD_BASE_URL from Antigravity install.sh" >&2
+            exit 1
+          fi
+
+          amd64_json="$(curl -fsSL "${base_url}/manifests/linux_amd64.json")"
+          arm64_json="$(curl -fsSL "${base_url}/manifests/linux_arm64.json")"
+          amd64_musl_json="$(curl -fsSL "${base_url}/manifests/linux_amd64_musl.json")"
+          arm64_musl_json="$(curl -fsSL "${base_url}/manifests/linux_arm64_musl.json")"
+
+          upstream_version="$(printf '%s' "${amd64_json}" | jq -r '.version')"
+          if [[ ! "${upstream_version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
+            echo "ERROR: Unexpected Antigravity CLI version: '${upstream_version}'" >&2
+            exit 1
+          fi
+
+          for pair in "linux_arm64:${arm64_json}" "linux_amd64_musl:${amd64_musl_json}" "linux_arm64_musl:${arm64_musl_json}"; do
+            plat="${pair%%:*}"
+            payload="${pair#*:}"
+            plat_ver="$(printf '%s' "${payload}" | jq -r '.version')"
+            if [ "${plat_ver}" != "${upstream_version}" ]; then
+              echo "ERROR: Version mismatch for ${plat}: expected ${upstream_version}, got ${plat_ver}" >&2
+              exit 1
+            fi
+          done
+
+          echo "current_version=${current_version}" >> "${GITHUB_OUTPUT}"
+          echo "upstream_version=${upstream_version}" >> "${GITHUB_OUTPUT}"
+
+          if [ "${current_version}" = "${upstream_version}" ]; then
+            echo "has_update=false" >> "${GITHUB_OUTPUT}"
+            echo "Already up to date at Antigravity CLI \`${current_version}\`." >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+
+          echo "has_update=true" >> "${GITHUB_OUTPUT}"
+
+          jq -n \
+            --arg version "${upstream_version}" \
+            --argjson linux_amd64 "${amd64_json}" \
+            --argjson linux_arm64 "${arm64_json}" \
+            --argjson linux_amd64_musl "${amd64_musl_json}" \
+            --argjson linux_arm64_musl "${arm64_musl_json}" \
+            '{
+              version: $version,
+              platforms: {
+                linux_amd64: { url: $linux_amd64.url, sha512: $linux_amd64.sha512 },
+                linux_arm64: { url: $linux_arm64.url, sha512: $linux_arm64.sha512 },
+                linux_amd64_musl: { url: $linux_amd64_musl.url, sha512: $linux_amd64_musl.sha512 },
+                linux_arm64_musl: { url: $linux_arm64_musl.url, sha512: $linux_arm64_musl.sha512 }
+              }
+            }' > src/antigravity-cli/pinned-manifests.json
+
+          tmp_json="$(mktemp)"
+          jq --arg v "${upstream_version}" '
+            .version = $v
+            | .options.version.default = $v
+            | .options.version.proposals = [$v, "latest"]
+          ' src/antigravity-cli/devcontainer-feature.json > "${tmp_json}"
+          mv "${tmp_json}" src/antigravity-cli/devcontainer-feature.json
+
+      - name: Create or update version bump PR
+        if: steps.check.outputs.has_update == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.PR_AUTOMATION_TOKEN || secrets.GITHUB_TOKEN }}
+          branch: bump/antigravity-cli
+          delete-branch: true
+          commit-message: "chore(antigravity-cli): bump to ${{ steps.check.outputs.upstream_version }}"
+          title: "chore(antigravity-cli): bump to ${{ steps.check.outputs.upstream_version }}"
+          body: |
+            Updates `antigravity-cli` from `${{ steps.check.outputs.current_version }}` to `${{ steps.check.outputs.upstream_version }}` (including SHA-512 release manifests in `src/antigravity-cli/pinned-manifests.json`).
+
+            Merging this PR triggers `Release Features`, which tests and publishes `antigravity-cli:${{ steps.check.outputs.upstream_version }}` to GHCR.
+
+  squad-cli:
+    if: github.event_name == 'schedule' || inputs.feature == 'all' || inputs.feature == 'squad-cli'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check upstream @bradygaster/squad-cli version
+        id: check
+        env:
+          REQUESTED_VERSION: ${{ inputs.squad_version || 'latest' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ ! "${REQUESTED_VERSION}" =~ ^(latest|[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?)$ ]]; then
+            echo "ERROR: Invalid requested version: '${REQUESTED_VERSION}'" >&2
+            exit 1
+          fi
+
+          current_version="$(jq -r '.version' src/squad-cli/devcontainer-feature.json)"
+          upstream_version="$(curl -fsSL "https://registry.npmjs.org/@bradygaster/squad-cli/${REQUESTED_VERSION}" | jq -r '.version')"
+          if [[ ! "${upstream_version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
+            echo "ERROR: Unexpected @bradygaster/squad-cli version resolved: '${upstream_version}'" >&2
+            exit 1
+          fi
+
+          echo "current_version=${current_version}" >> "${GITHUB_OUTPUT}"
+          echo "upstream_version=${upstream_version}" >> "${GITHUB_OUTPUT}"
+
+          if [ "${current_version}" = "${upstream_version}" ]; then
+            echo "has_update=false" >> "${GITHUB_OUTPUT}"
+            echo "Already up to date at @bradygaster/squad-cli \`${current_version}\`." >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+
+          echo "has_update=true" >> "${GITHUB_OUTPUT}"
+
+          tmp_json="$(mktemp)"
+          jq --arg v "${upstream_version}" '
+            .version = $v
+            | .options.version.default = $v
+            | .options.version.proposals = [$v, "latest"]
+          ' src/squad-cli/devcontainer-feature.json > "${tmp_json}"
+          mv "${tmp_json}" src/squad-cli/devcontainer-feature.json
+
+      - name: Create or update version bump PR
+        if: steps.check.outputs.has_update == 'true'
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.PR_AUTOMATION_TOKEN || secrets.GITHUB_TOKEN }}
+          branch: bump/squad-cli
+          delete-branch: true
+          commit-message: "chore(squad-cli): bump to ${{ steps.check.outputs.upstream_version }}"
+          title: "chore(squad-cli): bump to ${{ steps.check.outputs.upstream_version }}"
+          body: |
+            Updates `squad-cli` from `${{ steps.check.outputs.current_version }}` to `${{ steps.check.outputs.upstream_version }}` (`@bradygaster/squad-cli`).
+
+            Merging this PR triggers `Release Features`, which tests and publishes `squad-cli:${{ steps.check.outputs.upstream_version }}` to GHCR.

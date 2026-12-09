@@ -1,0 +1,26 @@
+{
+  "id": "antigravity-cli",
+  "version": "1.5.26",
+  "name": "Google Antigravity CLI (agy)",
+  "description": "Installs Google Antigravity CLI (agy) into /usr/local/bin with optional Linux keyring support utilities.",
+  "documentationURL": "https://antigravity.google/docs/cli/reference",
+  "options": {
+    "version": {
+      "type": "string",
+      "proposals": [
+        "1.5.26",
+        "latest"
+      ],
+      "default": "1.5.26",
+      "description": "Antigravity CLI version to install. Defaults to the feature's pinned upstream CLI version, or 'latest'."
+    },
+    "installKeyringDeps": {
+      "type": "boolean",
+      "default": true,
+      "description": "Install dbus-x11 and libsecret-tools on Debian/Ubuntu for Linux keyring support."
+    }
+  },
+  "installsAfter": [
+    "ghcr.io/devcontainers/features/common-utils"
+  ]
+}

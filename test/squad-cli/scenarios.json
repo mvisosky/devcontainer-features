@@ -1,0 +1,12 @@
+{
+  "ubuntu_with_node_feature": {
+    "name": "Squad CLI on Ubuntu Noble via Node Feature",
+    "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+    "features": {
+      "ghcr.io/devcontainers/features/node:1": {
+        "version": "22"
+      },
+      "squad-cli": {}
+    }
+  }
+}
