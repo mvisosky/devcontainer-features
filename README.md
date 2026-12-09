@@ -51,8 +51,9 @@ flowchart LR
 This repository follows the [`devcontainers/feature-starter`](https://github.com/devcontainers/feature-starter) workflow pattern (`test.yaml` + `release.yaml`), plus one lightweight upstream version checker:
 
 - [`.github/workflows/test.yaml`](.github/workflows/test.yaml)
-  - Runs on pull requests (and is reused by `release.yaml` via `workflow_call`).
+  - Runs on every pull request (and is reused by `release.yaml` via `workflow_call`).
   - Tests `antigravity-cli` on Debian Bookworm & Ubuntu Noble, `squad-cli` on Bookworm (Node 22) & Ubuntu Noble (`node:1` feature scenario), and the combined `test/_global/scenarios.json` suite (`antigravity-cli` + `squad-cli` + `github-cli` + `copilot-cli` + `squad init --client antigravity,copilot`).
+  - Detects changed paths (`src/`, `test/`, `.github/workflows/test.yaml`) so docs-only PRs skip container tests, and reports a single **`Test Features Gate`** summary check suitable for branch protection / rulesets.
 - [`.github/workflows/release.yaml`](.github/workflows/release.yaml)
   - Runs on pushes to `main`/`master` touching `src/**` (or manual dispatch).
   - Runs `test.yaml`, publishes `./src` as a single collection using the official [`devcontainers/action@v1`](https://github.com/devcontainers/action) (keeping `devcontainer-collection.json` complete and automatically skipping whichever feature version is already in GHCR), and creates/pushes per-feature Git bookmark tags (`<feature>/v<version>`, e.g. `antigravity-cli/v1.5.26`, `squad-cli/v2.0.0`) when not yet present.
@@ -67,10 +68,13 @@ This repository follows the [`devcontainers/feature-starter`](https://github.com
 1. **Allow GitHub Actions to open pull requests** *(required for `check-upstream.yml`)*:
    - Go to **Settings → Actions → General → Workflow permissions**.
    - Enable **Allow GitHub Actions to create and approve pull requests** and save.
-2. **Recommended: Trigger PR checks automatically on bot-opened PRs**:
+2. **Recommended: Require `Test Features Gate` before merging to `main`**:
+   - Go to **Settings → Rules → Rulesets** (or **Settings → Branches**), target `main`, enable **Require status checks to pass**, and add **`Test Features Gate`** *(unprefixed — do not select `test / Test Features Gate` from `release.yaml`)*.
+   - Leave the bypass list empty (or disallow admin bypass) if you want GitHub to prevent merging PRs before checks finish.
+3. **Recommended: Trigger PR checks automatically on bot-opened PRs**:
    - Pull requests created with the default `GITHUB_TOKEN` do not trigger `on: pull_request` workflows (`release.yaml` still runs `test.yaml` before publishing on merge).
    - To run `test.yaml` automatically on bump PRs before merging, create a fine-grained PAT or GitHub App token with `Contents: Read and write` and `Pull requests: Read and write`, and save it as a repository secret named **`PR_AUTOMATION_TOKEN`**.
-3. **Optional: Make published GHCR packages public**:
+4. **Optional: Make published GHCR packages public**:
    - After the first publish to `ghcr.io`, open each package under your GitHub account/org **Packages → Package settings → Change visibility** if external/public repos need unauthenticated access.
 
 ---

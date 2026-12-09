@@ -2,10 +2,6 @@ name: Test Features
 
 on:
   pull_request:
-    paths:
-      - "src/**"
-      - "test/**"
-      - ".github/workflows/test.yaml"
   workflow_call:
   workflow_dispatch:
 
@@ -13,7 +9,54 @@ permissions:
   contents: read
 
 jobs:
+  detect-changes:
+    name: Detect Relevant Changes
+    runs-on: ubuntu-latest
+    outputs:
+      should_run: ${{ steps.filter.outputs.should_run }}
+    steps:
+      - name: Checkout repository
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check changed paths
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ "${EVENT_NAME}" != "pull_request" ]; then
+            echo "should_run=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            git fetch --no-tags origin "${BASE_SHA}"
+          fi
+          if ! git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
+            git fetch --no-tags origin "${HEAD_SHA}"
+          fi
+
+          changed_files="$(git diff --name-only "${BASE_SHA}...${HEAD_SHA}")"
+          echo "Changed files:"
+          printf '%s\n' "${changed_files}"
+
+          if printf '%s\n' "${changed_files}" | grep -Eq '^(src/|test/|\.github/workflows/test\.yaml$)'; then
+            echo "should_run=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "should_run=false" >> "${GITHUB_OUTPUT}"
+            echo "No changes under \`src/\`, \`test/\`, or \`.github/workflows/test.yaml\` — skipping container tests." >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
   test-features:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.should_run == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -53,6 +96,8 @@ jobs:
 
   test-global-scenarios:
     name: Test Combined Global Scenarios
+    needs: detect-changes
+    if: needs.detect-changes.outputs.should_run == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -68,3 +113,43 @@ jobs:
         run: |
           chmod +x src/*/install.sh test/*/*.sh
           devcontainer features test --global-scenarios-only .
+
+  test-features-gate:
+    name: Test Features Gate
+    if: always()
+    needs:
+      - detect-changes
+      - test-features
+      - test-global-scenarios
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify test results
+        env:
+          DETECT_RESULT: ${{ needs.detect-changes.result }}
+          SHOULD_RUN: ${{ needs.detect-changes.outputs.should_run }}
+          FEATURES_RESULT: ${{ needs.test-features.result }}
+          GLOBAL_RESULT: ${{ needs.test-global-scenarios.result }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "detect-changes: ${DETECT_RESULT} (should_run=${SHOULD_RUN})"
+          echo "test-features: ${FEATURES_RESULT}"
+          echo "test-global-scenarios: ${GLOBAL_RESULT}"
+
+          if [ "${DETECT_RESULT}" != "success" ]; then
+            echo "ERROR: detect-changes did not succeed (${DETECT_RESULT})." >&2
+            exit 1
+          fi
+
+          if [ "${SHOULD_RUN}" = "false" ]; then
+            echo "Container tests skipped because no feature or test files changed."
+            exit 0
+          fi
+
+          if [ "${FEATURES_RESULT}" != "success" ] || [ "${GLOBAL_RESULT}" != "success" ]; then
+            echo "ERROR: One or more test jobs failed or were cancelled." >&2
+            exit 1
+          fi
+
+          echo "All required feature tests passed."
