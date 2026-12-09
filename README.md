@@ -55,7 +55,7 @@ This repository follows the [`devcontainers/feature-starter`](https://github.com
   - Tests `antigravity-cli` on Debian Bookworm & Ubuntu Noble, `squad-cli` on Bookworm (Node 22) & Ubuntu Noble (`node:1` feature scenario), and the combined `test/_global/scenarios.json` suite (`antigravity-cli` + `squad-cli` + `github-cli` + `copilot-cli` + `squad init --client antigravity,copilot`).
 - [`.github/workflows/release.yaml`](.github/workflows/release.yaml)
   - Runs on pushes to `main`/`master` touching `src/**` (or manual dispatch).
-  - Runs `test.yaml`, then publishes `./src` as a single collection using the official [`devcontainers/action@v1`](https://github.com/devcontainers/action) (keeping `devcontainer-collection.json` complete and automatically skipping whichever feature version is already in GHCR).
+  - Runs `test.yaml`, publishes `./src` as a single collection using the official [`devcontainers/action@v1`](https://github.com/devcontainers/action) (keeping `devcontainer-collection.json` complete and automatically skipping whichever feature version is already in GHCR), and creates/pushes per-feature Git bookmark tags (`<feature>/v<version>`, e.g. `antigravity-cli/v1.5.26`, `squad-cli/v2.0.0`) when not yet present.
 - [`.github/workflows/check-upstream.yml`](.github/workflows/check-upstream.yml)
   - Runs daily at `06:00 UTC` (or manual dispatch, optionally targeting one feature or a specific `squad_version`).
   - Checks upstream `agy` manifests (`https://antigravity.google/cli/install.sh`) and `@bradygaster/squad-cli` on npm, updates `src/<feature>/devcontainer-feature.json` (and `pinned-manifests.json` for `antigravity-cli`), and opens/updates a bump PR (`bump/antigravity-cli` or `bump/squad-cli`).
