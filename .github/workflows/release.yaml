@@ -36,31 +36,3 @@ jobs:
           base-path-to-features: "./src"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Tag released feature versions
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          for manifest in src/*/devcontainer-feature.json; do
-            feature_id="$(jq -r '.id' "${manifest}")"
-            version="$(jq -r '.version' "${manifest}")"
-            if [ -z "${feature_id}" ] || [ "${feature_id}" = "null" ] || [ -z "${version}" ] || [ "${version}" = "null" ]; then
-              echo "ERROR: Missing id or version in ${manifest}" >&2
-              exit 1
-            fi
-
-            tag="${feature_id}/v${version}"
-            if git ls-remote --exit-code --tags origin "refs/tags/${tag}" >/dev/null 2>&1; then
-              echo "Tag ${tag} already exists; skipping."
-              continue
-            fi
-
-            echo "Creating and pushing tag ${tag}..."
-            git tag -a "${tag}" -m "Release ${feature_id} v${version}"
-            git push origin "refs/tags/${tag}"
-          done

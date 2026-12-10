@@ -56,7 +56,7 @@ Before writing files, confirm or determine:
    - Add `<id>` to `workflow_dispatch.inputs.feature.options`.
    - Add a job that checks the upstream version, updates `src/<id>/devcontainer-feature.json` (and `pinned-manifests.json` if used), and opens/updates a `bump/<id>` PR via `peter-evans/create-pull-request@v7` using `secrets.PR_AUTOMATION_TOKEN || secrets.GITHUB_TOKEN`.
 3. **`.github/workflows/release.yaml`**
-   - No changes normally needed: it publishes everything in `./src` and automatically tags `<feature>/v<version>` from `src/*/devcontainer-feature.json`.
+   - No changes normally needed: it publishes everything in `./src` via `devcontainers/action@v1`, which automatically creates `feature_<id>_<version>` Git tags for newly published versions.
 
 ## 5. Update Documentation
 

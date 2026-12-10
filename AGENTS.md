@@ -8,7 +8,7 @@ Guidelines for coding agents working in this repository. For user-facing usage a
 - `test/<feature>/` and `test/_global/` — `devcontainer features test` verification scripts and scenario definitions.
 - `.github/workflows/`:
   - `test.yaml` — PR and reusable test suite (Debian Bookworm, Ubuntu Noble, and global scenarios).
-  - `release.yaml` — Runs `test.yaml`, publishes `./src` to GHCR via `devcontainers/action@v1`, and pushes per-feature Git bookmark tags (`<feature>/v<version>`).
+  - `release.yaml` — Runs `test.yaml` and publishes `./src` to GHCR via `devcontainers/action@v1` (with `contents: write` so the action pushes its built-in `feature_<id>_<version>` Git tags).
   - `check-upstream.yml` — Checks upstream CLI releases and opens/updates bump PRs.
 
 ## Core Invariants
@@ -29,7 +29,7 @@ Guidelines for coding agents working in this repository. For user-facing usage a
 
 4. **Publishing & Tagging Rules**
    - Do **not** commit a `devcontainer-collection.json` file; `devcontainers/action@v1` generates and publishes it as the unversioned `devcontainer-features:latest` GHCR package.
-   - Do **not** create repo-wide Git version tags; `release.yaml` automatically creates annotated per-feature tags (`<feature>/v<version>`) on `main`/`master` only when they do not already exist on `origin`.
+   - Do **not** create repo-wide Git version tags; `release.yaml` relies on `devcontainers/action@v1`'s built-in repo tagging (`feature_<id>_<version>`) whenever a new feature version is published (keep `contents: write` on the `publish` job).
    - When adding a new feature under `src/<new-feature>/`, also add tests under `test/<new-feature>/`, update the test matrix in `.github/workflows/test.yaml`, and update `test/_global/scenarios.json` if it interacts with the other features.
 
 ## Validation
