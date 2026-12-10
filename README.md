@@ -11,7 +11,14 @@ This repository maintains, validates, and publishes two standalone [Dev Containe
 
 ## Using Published Features
 
-Each feature is published independently to GitHub Container Registry (`ghcr.io`) with tags matching its upstream CLI version (`:<major>.<minor>.<patch>`, `:<major>.<minor>`, `:<major>`, and `:latest`):
+Each feature is published independently to GitHub Container Registry (`ghcr.io`) with tags matching its upstream CLI version (`:<major>.<minor>.<patch>`, `:<major>.<minor>`, `:<major>`, and `:latest`).
+
+You can layer these features onto **any standard Dev Container base image** (Node, Java, Python, .NET, Go, `base:ubuntu`, etc.):
+
+- **`antigravity-cli`** works standalone on Debian, Ubuntu, Alpine, RHEL/Fedora, and other minimal Linux images.
+- **`squad-cli`** requires Node.js ≥ 22.5.0. If your base image does not already include Node 22+, add `"ghcr.io/devcontainers/features/node:1": { "version": "22" }`—`squad-cli` declares `installsAfter` on `node` so installation order is handled automatically.
+
+### Example: Node.js Base Image
 
 ```json
 {
@@ -19,8 +26,40 @@ Each feature is published independently to GitHub Container Registry (`ghcr.io`)
   "features": {
     "ghcr.io/devcontainers/features/github-cli:1": {},
     "ghcr.io/devcontainers/features/copilot-cli:1": {},
-    "ghcr.io/<owner>/<repo>/antigravity-cli:1": {},
-    "ghcr.io/<owner>/<repo>/squad-cli:2": {}
+    "ghcr.io/mvisosky/devcontainer-features/antigravity-cli:1": {},
+    "ghcr.io/mvisosky/devcontainer-features/squad-cli:2": {}
+  }
+}
+```
+
+### Example: Non-Node Base Image (Java 25 with Maven)
+
+A complete `.devcontainer/devcontainer.json` starting from the official Java 25 image, adding Maven and Node 22 alongside these features:
+
+```json
+{
+  "name": "Java 25 (Maven)",
+  "image": "mcr.microsoft.com/devcontainers/java:25-bookworm",
+  "features": {
+    "ghcr.io/devcontainers/features/java:1": {
+      "version": "none",
+      "installMaven": true,
+      "installGradle": false
+    },
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "22"
+    },
+    "ghcr.io/devcontainers/features/github-cli:1": {},
+    "ghcr.io/devcontainers/features/copilot-cli:1": {},
+    "ghcr.io/mvisosky/devcontainer-features/antigravity-cli:1": {},
+    "ghcr.io/mvisosky/devcontainer-features/squad-cli:2": {}
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "vscjava.vscode-java-pack"
+      ]
+    }
   }
 }
 ```
