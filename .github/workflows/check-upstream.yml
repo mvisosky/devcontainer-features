@@ -3,7 +3,7 @@ name: Check Upstream CLI Versions
 on:
   schedule:
     # Check daily at 06:00 UTC for new upstream CLI releases
-    - cron: "0 6 * * *"
+    - cron: "17 6 * * *"
   workflow_dispatch:
     inputs:
       feature:
