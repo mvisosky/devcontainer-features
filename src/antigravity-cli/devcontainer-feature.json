@@ -1,6 +1,6 @@
 {
   "id": "antigravity-cli",
-  "version": "1.5.27",
+  "version": "1.5.28",
   "name": "Google Antigravity CLI (agy)",
   "description": "Installs Google Antigravity CLI (agy) into /usr/local/bin with optional Linux keyring support utilities.",
   "documentationURL": "https://antigravity.google/docs/cli/reference",
@@ -8,10 +8,10 @@
     "version": {
       "type": "string",
       "proposals": [
-        "1.5.27",
+        "1.5.28",
         "latest"
       ],
-      "default": "1.5.27",
+      "default": "1.5.28",
       "description": "Antigravity CLI version to install. Defaults to the feature's pinned upstream CLI version, or 'latest'."
     },
     "installKeyringDeps": {
