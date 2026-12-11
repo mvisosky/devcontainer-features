@@ -51,15 +51,26 @@ install_from_pinned_manifest() {
     local platform
     platform="$(detect_platform)"
 
-    local pinned_version url sha512
+    local pinned_version url sha256 sha512
     pinned_version="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${manifest_file}" | head -n 1)"
 
-    # Extract url and sha512 for the detected platform using awk (no jq dependency required)
+    # Extract url and checksum (sha256 or sha512) for the detected platform using awk (no jq dependency required)
     url="$(awk -v plat="\"${platform}\"" '
         $0 ~ plat { in_block=1; next }
         in_block && /}/ { in_block=0 }
         in_block && /"url"/ {
             sub(/.*"url"[[:space:]]*:[[:space:]]*"/, "")
+            sub(/".*/, "")
+            print
+            exit
+        }
+    ' "${manifest_file}")"
+
+    sha256="$(awk -v plat="\"${platform}\"" '
+        $0 ~ plat { in_block=1; next }
+        in_block && /}/ { in_block=0 }
+        in_block && /"sha256"/ {
+            sub(/.*"sha256"[[:space:]]*:[[:space:]]*"/, "")
             sub(/".*/, "")
             print
             exit
@@ -77,8 +88,8 @@ install_from_pinned_manifest() {
         }
     ' "${manifest_file}")"
 
-    if [ -z "${url}" ] || [ -z "${sha512}" ]; then
-        echo "ERROR: Pinned manifest missing entry for platform '${platform}'." >&2
+    if [ -z "${url}" ] || { [ -z "${sha256}" ] && [ -z "${sha512}" ]; }; then
+        echo "ERROR: Pinned manifest missing url or checksum for platform '${platform}'." >&2
         exit 1
     fi
 
@@ -90,11 +101,20 @@ install_from_pinned_manifest() {
     local archive="${tmp_dir}/agy.tar.gz"
     curl -fsSL -o "${archive}" "${url}"
 
-    local actual_sha512
-    actual_sha512="$(sha512sum "${archive}" | awk '{print $1}')"
-    if [ "${actual_sha512}" != "${sha512}" ]; then
-        echo "ERROR: SHA-512 checksum mismatch for Antigravity CLI v${pinned_version}." >&2
-        exit 1
+    if [ -n "${sha256}" ]; then
+        local actual_sha256
+        actual_sha256="$(sha256sum "${archive}" | awk '{print $1}')"
+        if [ "${actual_sha256}" != "${sha256}" ]; then
+            echo "ERROR: SHA-256 checksum mismatch for Antigravity CLI v${pinned_version}." >&2
+            exit 1
+        fi
+    else
+        local actual_sha512
+        actual_sha512="$(sha512sum "${archive}" | awk '{print $1}')"
+        if [ "${actual_sha512}" != "${sha512}" ]; then
+            echo "ERROR: SHA-512 checksum mismatch for Antigravity CLI v${pinned_version}." >&2
+            exit 1
+        fi
     fi
 
     tar -xzf "${archive}" -C "${tmp_dir}" antigravity

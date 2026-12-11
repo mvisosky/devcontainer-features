@@ -4,7 +4,7 @@ This repository maintains, validates, and publishes two standalone [Dev Containe
 
 | Feature | Source | Upstream CLI | Description |
 | :--- | :--- | :--- | :--- |
-| `antigravity-cli` | [`src/antigravity-cli`](src/antigravity-cli) | Google Antigravity CLI (`agy`) | Installs `agy` into `/usr/local/bin` (SHA-512 verified against `pinned-manifests.json`) plus optional Linux keyring utilities (`dbus-x11`, `libsecret-tools`). |
+| `antigravity-cli` | [`src/antigravity-cli`](src/antigravity-cli) | Google Antigravity CLI (`agy`) | Installs `agy` into `/usr/local/bin` (checksum-verified against `pinned-manifests.json`) plus optional Linux keyring utilities (`dbus-x11`, `libsecret-tools`). |
 | `squad-cli` | [`src/squad-cli`](src/squad-cli) | [`@bradygaster/squad-cli`](https://www.npmjs.com/package/@bradygaster/squad-cli) | Installs `@bradygaster/squad-cli` (`squad`) globally via `npm` (requires Node.js ≥ 22.5.0). |
 
 ---
@@ -67,7 +67,7 @@ A complete `.devcontainer/devcontainer.json` starting from the official Java 25 
 ### Updating a Consuming Repo
 
 - **Tracking a major tag** (e.g., `antigravity-cli:1`, `squad-cli:2`): No file edits needed—run **Dev Containers: Rebuild Without Cache** in VS Code to pull the newly published tag.
-- **Pinned to an exact tag** (e.g., `antigravity-cli:1.5.26`, `squad-cli:2.0.0`): Bump the tag in that repo's `devcontainer.json` and rebuild the container.
+- **Pinned to an exact tag** (e.g., `antigravity-cli:1.5.27`, `squad-cli:2.0.0`): Bump the tag in that repo's `devcontainer.json` and rebuild the container.
 - **Always tracking upstream latest at build time**: Pass `{ "version": "latest" }` as the feature option and rebuild without cache.
 
 ---
@@ -78,7 +78,7 @@ Git is the single source of truth for both features. Nothing is published to `gh
 
 ```mermaid
 flowchart LR
-    SCHED["Daily Schedule / Manual Check<br/>(check-upstream.yml)"] -->|New upstream CLI found| PR["Open / Update Bump PR<br/>(bump/antigravity-cli or bump/squad-cli)"]
+    SCHED["Weekly Schedule / Manual Check<br/>(check-upstream.yml)"] -->|New upstream CLI found| PR["Open / Update Bump PR<br/>(bump/antigravity-cli or bump/squad-cli)"]
     PR -->|PR check| TEST1["Test Features<br/>(test.yaml: Bookworm + Ubuntu)"]
     TEST1 -->|Human review and merge| MERGE["Push to main"]
     MERGE --> REL["Release Features<br/>(release.yaml: test + devcontainers/action)"]
@@ -95,12 +95,13 @@ This repository follows the [`devcontainers/feature-starter`](https://github.com
   - Detects changed paths (`src/`, `test/`, `.github/workflows/test.yaml`) so docs-only PRs skip container tests, and reports a single **`Test Features Gate`** summary check suitable for branch protection / rulesets.
 - [`.github/workflows/release.yaml`](.github/workflows/release.yaml)
   - Runs on pushes to `main`/`master` touching `src/**` (or manual dispatch).
-  - Runs `test.yaml`, publishes `./src` as a single collection using the official [`devcontainers/action@v1`](https://github.com/devcontainers/action) (keeping `devcontainer-collection.json` complete and automatically skipping whichever feature version is already in GHCR), and relies on `devcontainers/action@v1`'s built-in repo tagging (`feature_<id>_<version>`, e.g. `feature_antigravity-cli_1.5.27`) whenever a new feature version is published.
+  - Runs `test.yaml`, publishes `./src` as a single collection using the official [`devcontainers/action`](https://github.com/devcontainers/action) (keeping `devcontainer-collection.json` complete and automatically skipping whichever feature version is already in GHCR), and relies on `devcontainers/action`'s built-in repo tagging (`feature_<id>_<version>`, e.g. `feature_antigravity-cli_1.5.27`) whenever a new feature version is published.
 - [`.github/workflows/check-upstream.yml`](.github/workflows/check-upstream.yml)
-  - Runs daily at `06:17 UTC` (or manual dispatch, optionally targeting one feature or a specific `squad_version`).
-  - Checks upstream `agy` manifests (`https://antigravity.google/cli/install.sh`) and `@bradygaster/squad-cli` on npm, updates `src/<feature>/devcontainer-feature.json` (and `pinned-manifests.json` for `antigravity-cli`), and opens/updates a bump PR (`bump/antigravity-cli` or `bump/squad-cli`).
+  - Runs weekly on Sundays at `06:17 UTC` (or manual dispatch, optionally targeting one feature, a specific `antigravity_version` / `squad_version`, or setting `skip_cooldown: true`).
+  - Polls [`google-antigravity/antigravity-cli`](https://github.com/google-antigravity/antigravity-cli/releases) GitHub Releases (via `gh api`) and the `@bradygaster/squad-cli` npm packument, selecting the newest stable release at least **7 days old** (to avoid both supply-chain fast-burn exploits and rapid-release starvation).
+  - Updates `src/<feature>/devcontainer-feature.json` (and `pinned-manifests.json` with GitHub Release SHA-256 digests for `antigravity-cli`), and opens/updates a bump PR (`bump/antigravity-cli` or `bump/squad-cli`).
 - [`.github/dependabot.yml`](.github/dependabot.yml)
-  - Opens weekly PRs to update the commit-SHA-pinned GitHub Actions across `.github/workflows/` after a 7-day release cooldown.
+  - Runs weekly (Sundays at `09:21 UTC`) to open PRs updating the commit-SHA-pinned GitHub Actions across `.github/workflows/` after a 7-day release cooldown.
 
 ---
 
@@ -115,7 +116,9 @@ This repository follows the [`devcontainers/feature-starter`](https://github.com
 3. **Recommended: Trigger PR checks automatically on bot-opened PRs**:
    - Pull requests created with the default `GITHUB_TOKEN` do not trigger `on: pull_request` workflows (`release.yaml` still runs `test.yaml` before publishing on merge).
    - To run `test.yaml` automatically on bump PRs before merging, create a fine-grained PAT or GitHub App token with `Contents: Read and write` and `Pull requests: Read and write`, and save it as a repository secret named **`PR_AUTOMATION_TOKEN`**.
-4. **Optional: Make published GHCR packages public**:
+4. **Optional: Enforce commit-SHA action pinning**:
+   - Go to **Settings → Actions → General** and enable **Require actions to be pinned to a full-length commit SHA** so GitHub rejects any unpinned action reference.
+5. **Optional: Make published GHCR packages public**:
    - After the first publish to `ghcr.io`, open each package under your GitHub account/org **Packages → Package settings → Change visibility** if external/public repos need unauthenticated access.
 
 ---
@@ -124,7 +127,7 @@ This repository follows the [`devcontainers/feature-starter`](https://github.com
 
 From the GitHub **Actions** tab:
 
-- **Check Upstream CLI Versions** (`check-upstream.yml`) — Immediately check `all`, `antigravity-cli`, or `squad-cli` (with an optional `squad_version`) and open/update a bump PR if newer.
+- **Check Upstream CLI Versions** (`check-upstream.yml`) — Immediately check `all`, `antigravity-cli`, or `squad-cli` (with optional `antigravity_version`, `squad_version`, and `skip_cooldown`) and open/update a bump PR if eligible.
 - **Test Features** (`test.yaml`) — Run the full Bookworm + Ubuntu Noble test matrix on demand.
 - **Release Features** (`release.yaml`) — Test and publish all features in `./src` whose committed versions are not yet in GHCR (useful for the initial publish).
 
