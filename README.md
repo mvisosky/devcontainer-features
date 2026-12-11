@@ -97,8 +97,10 @@ This repository follows the [`devcontainers/feature-starter`](https://github.com
   - Runs on pushes to `main`/`master` touching `src/**` (or manual dispatch).
   - Runs `test.yaml`, publishes `./src` as a single collection using the official [`devcontainers/action@v1`](https://github.com/devcontainers/action) (keeping `devcontainer-collection.json` complete and automatically skipping whichever feature version is already in GHCR), and relies on `devcontainers/action@v1`'s built-in repo tagging (`feature_<id>_<version>`, e.g. `feature_antigravity-cli_1.5.27`) whenever a new feature version is published.
 - [`.github/workflows/check-upstream.yml`](.github/workflows/check-upstream.yml)
-  - Runs daily at `06:00 UTC` (or manual dispatch, optionally targeting one feature or a specific `squad_version`).
+  - Runs daily at `06:17 UTC` (or manual dispatch, optionally targeting one feature or a specific `squad_version`).
   - Checks upstream `agy` manifests (`https://antigravity.google/cli/install.sh`) and `@bradygaster/squad-cli` on npm, updates `src/<feature>/devcontainer-feature.json` (and `pinned-manifests.json` for `antigravity-cli`), and opens/updates a bump PR (`bump/antigravity-cli` or `bump/squad-cli`).
+- [`.github/dependabot.yml`](.github/dependabot.yml)
+  - Opens weekly PRs to update the commit-SHA-pinned GitHub Actions across `.github/workflows/` after a 7-day release cooldown.
 
 ---
 
