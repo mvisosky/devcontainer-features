@@ -19,7 +19,7 @@ Before writing files, confirm or determine:
 - **Feature ID** (`<id>`, lowercase kebab-case, e.g. `my-cli`)
 - **Upstream distribution method**:
   - Package manager (e.g. npm/pip/cargo) — follow `src/squad-cli/` as reference
-  - Standalone binary archive — follow `src/antigravity-cli/` as reference (include `pinned-manifests.json` with `url` + `sha512` per Linux target)
+  - Standalone binary archive — follow `src/antigravity-cli/` as reference (include `pinned-manifests.json` with `url` + `sha256` or `sha512` per Linux target)
 - **Initial upstream version** (exact semver)
 - **Prerequisites & `installsAfter`** (e.g. `common-utils`, `node`, `python`)
 - **Feature options** (always include `version` defaulting to the exact upstream version with `proposals: ["<version>", "latest"]`)
@@ -31,12 +31,12 @@ Before writing files, confirm or determine:
    - Set `id`, `version`, `name`, `description`, `documentationURL`, `options`, and `installsAfter`.
    - Match `.version`, `.options.version.default`, and `.options.version.proposals[0]` to the exact upstream CLI version.
 2. **`src/<id>/pinned-manifests.json`** *(only for standalone binary downloads)*
-   - Store `version` and `platforms` (`linux_amd64`, `linux_arm64`, `linux_amd64_musl`, `linux_arm64_musl`) with `url` and `sha512`.
+   - Store `version` and `platforms` (`linux_amd64`, `linux_arm64`, `linux_amd64_musl`, `linux_arm64_musl`) with `url` and `sha256` (or `sha512`).
 3. **`src/<id>/install.sh`**
    - Start with `#!/usr/bin/env bash` and `set -euo pipefail`.
    - Validate runtime preconditions (like Node version checks) with clear error messages if applicable.
    - Avoid adding `jq` as an install-time dependency; keep compatible with minimal containers (`apt-get`, `apk`, `dnf`, `microdnf`).
-   - Verify SHA-512 checksums when installing from `pinned-manifests.json`.
+   - Verify SHA-256 / SHA-512 checksums when installing from `pinned-manifests.json`.
    - Verify the installed CLI version (`<cli> --version`) whenever `VERSION` is not `latest`.
 
 ## 3. Add Tests (`test/<id>/` and `test/_global/`)
@@ -53,10 +53,12 @@ Before writing files, confirm or determine:
 1. **`.github/workflows/test.yaml`**
    - Add matrix entries under `test-features` covering Debian Bookworm and Ubuntu Noble (matching the feature's base image requirements).
 2. **`.github/workflows/check-upstream.yml`** *(if tracking upstream releases)*
-   - Add `<id>` to `workflow_dispatch.inputs.feature.options`.
-   - Add a job that checks the upstream version, updates `src/<id>/devcontainer-feature.json` (and `pinned-manifests.json` if used), and opens/updates a `bump/<id>` PR via `peter-evans/create-pull-request@v7` using `secrets.PR_AUTOMATION_TOKEN || secrets.GITHUB_TOKEN`.
+   - Add `<id>` to `workflow_dispatch.inputs.feature.options` (and an optional `<id>_version` input defaulting to `"latest"` if version-targeting is supported).
+   - Add a job that checks the upstream version using `gh api` (for GitHub Releases) or the upstream package registry, applying a non-starving **7-day release cooldown** when `skip_cooldown` is `false` and never downgrading below the current version.
+   - Update `src/<id>/devcontainer-feature.json` (and `pinned-manifests.json` if used), and open/update a `bump/<id>` PR via the **commit-SHA-pinned** `peter-evans/create-pull-request` action using `secrets.PR_AUTOMATION_TOKEN || secrets.GITHUB_TOKEN`.
+   - Reuse the exact 40-character commit SHAs already pinned in `.github/workflows/` for all `uses:` steps (never introduce unpinned mutable tags).
 3. **`.github/workflows/release.yaml`**
-   - No changes normally needed: it publishes everything in `./src` via `devcontainers/action@v1`, which automatically creates `feature_<id>_<version>` Git tags for newly published versions.
+   - No changes normally needed: it publishes everything in `./src` via the SHA-pinned `devcontainers/action`, which automatically creates `feature_<id>_<version>` Git tags for newly published versions.
 
 ## 5. Update Documentation
 
@@ -67,5 +69,6 @@ Before writing files, confirm or determine:
 
 1. Verify every new/edited `.json` file parses cleanly.
 2. Verify `.version` matches `.options.version.default`, `.options.version.proposals[0]`, and `pinned-manifests.json` (if present).
-3. Verify all new/edited files use **LF** line endings (zero `\r` bytes).
-4. Run feature tests inside the repo's `.devcontainer` (if available), or provide the exact `devcontainer features test --features <id> ...` commands to run.
+3. Verify all external `uses:` references in `.github/workflows/` are pinned to 40-character commit SHAs with trailing version comments.
+4. Verify all new/edited files use **LF** line endings (zero `\r` bytes).
+5. Run feature tests inside the repo's `.devcontainer` (if available), or provide the exact `devcontainer features test --features <id> ...` commands to run.

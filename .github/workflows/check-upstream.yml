@@ -2,8 +2,8 @@ name: Check Upstream CLI Versions
 
 on:
   schedule:
-    # Check daily at 06:00 UTC for new upstream CLI releases
-    - cron: "17 6 * * *"
+    # Check weekly on Sundays at 06:17 UTC for new upstream CLI releases
+    - cron: "17 6 * * 0"
   workflow_dispatch:
     inputs:
       feature:
@@ -14,10 +14,18 @@ on:
           - all
           - antigravity-cli
           - squad-cli
+      antigravity_version:
+        description: "Specific Antigravity CLI version to target (default: latest)"
+        type: string
+        default: "latest"
       squad_version:
         description: "Specific @bradygaster/squad-cli version to target (default: latest)"
         type: string
         default: "latest"
+      skip_cooldown:
+        description: "Bypass the 7-day release cooldown check"
+        type: boolean
+        default: false
 
 concurrency:
   group: check-upstream
@@ -36,41 +44,110 @@ jobs:
 
       - name: Check upstream Antigravity CLI version
         id: check
+        env:
+          REQUESTED_VERSION: ${{ inputs.antigravity_version || 'latest' }}
+          SKIP_COOLDOWN: ${{ inputs.skip_cooldown || false }}
+          COOLDOWN_DAYS: "7"
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
 
-          current_version="$(jq -r '.version' src/antigravity-cli/devcontainer-feature.json)"
-          installer="$(curl -fsSL https://antigravity.google/cli/install.sh)"
-          base_url="$(printf '%s\n' "${installer}" | sed -n 's/^DOWNLOAD_BASE_URL="\([^"]*\)"/\1/p' | head -n 1)"
-          if [ -z "${base_url}" ]; then
-            echo "ERROR: Could not extract DOWNLOAD_BASE_URL from Antigravity install.sh" >&2
+          if [[ ! "${REQUESTED_VERSION}" =~ ^(latest|[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?)$ ]]; then
+            echo "ERROR: Invalid requested Antigravity CLI version: '${REQUESTED_VERSION}'" >&2
             exit 1
           fi
 
-          amd64_json="$(curl -fsSL "${base_url}/manifests/linux_amd64.json")"
-          arm64_json="$(curl -fsSL "${base_url}/manifests/linux_arm64.json")"
-          amd64_musl_json="$(curl -fsSL "${base_url}/manifests/linux_amd64_musl.json")"
-          arm64_musl_json="$(curl -fsSL "${base_url}/manifests/linux_arm64_musl.json")"
+          current_version="$(jq -r '.version' src/antigravity-cli/devcontainer-feature.json)"
+          now_epoch="$(date -u +%s)"
+          cutoff_epoch=$((now_epoch - COOLDOWN_DAYS * 86400))
 
-          upstream_version="$(printf '%s' "${amd64_json}" | jq -r '.version')"
+          tmp_release="$(mktemp)"
+          trap 'rm -f "${tmp_release}"' EXIT
+
+          if [ "${REQUESTED_VERSION}" != "latest" ]; then
+            gh api "repos/google-antigravity/antigravity-cli/releases/tags/${REQUESTED_VERSION}" > "${tmp_release}"
+            selected_json="$(cat "${tmp_release}")"
+          else
+            gh api "repos/google-antigravity/antigravity-cli/releases?per_page=100" > "${tmp_release}"
+
+            result_json="$(jq -c \
+              --arg curr "${current_version}" \
+              --argjson cutoff "${cutoff_epoch}" \
+              --arg skip "${SKIP_COOLDOWN}" \
+              '
+              def parse_ts: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
+              def parse_semver: split(".") | map(tonumber);
+              def is_newer($cand; $curr_str):
+                ($curr_str | split("-")) as $cp
+                | ($cp[0] | parse_semver) as $ct
+                | (($cp | length) > 1) as $cpre
+                | ($cand > $ct) or ($cand == $ct and $cpre);
+              def has_all_assets:
+                (.assets // []) as $a
+                | [
+                    "agy_cli_linux_x64.tar.gz",
+                    "agy_cli_linux_arm64.tar.gz",
+                    "agy_cli_linux_x64_musl.tar.gz",
+                    "agy_cli_linux_arm64_musl.tar.gz"
+                  ]
+                | all(. as $name | any($a[]; .name == $name and (.browser_download_url // "") != "" and ((.digest // "") | startswith("sha256:"))));
+
+              [
+                .[]
+                | select((.draft | not) and (.prerelease | not) and (.published_at != null))
+                | . + { normalized_version: (.tag_name | sub("^v"; "")) }
+                | select(.normalized_version | test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))
+                | select(has_all_assets)
+                | . + { semver: (.normalized_version | parse_semver), published_epoch: (.published_at | parse_ts) }
+              ] as $valid
+              | ($valid | sort_by(.semver) | last // null) as $newest
+              | (
+                  $valid
+                  | map(select(($skip == "true" or .published_epoch <= $cutoff) and is_newer(.semver; $curr)))
+                  | sort_by(.semver)
+                  | last // null
+                ) as $selected
+              | {
+                  selected: $selected,
+                  newest_version: ($newest.normalized_version // ""),
+                  newest_published_at: ($newest.published_at // ""),
+                  newest_is_newer: (if $newest != null then is_newer($newest.semver; $curr) else false end)
+                }
+              ' "${tmp_release}")"
+
+            selected_json="$(printf '%s' "${result_json}" | jq -c '.selected')"
+            if [ "${selected_json}" = "null" ]; then
+              newest_ver="$(printf '%s' "${result_json}" | jq -r '.newest_version')"
+              newest_pub="$(printf '%s' "${result_json}" | jq -r '.newest_published_at')"
+              newest_is_newer="$(printf '%s' "${result_json}" | jq -r '.newest_is_newer')"
+
+              echo "current_version=${current_version}" >> "${GITHUB_OUTPUT}"
+              echo "upstream_version=${current_version}" >> "${GITHUB_OUTPUT}"
+              echo "has_update=false" >> "${GITHUB_OUTPUT}"
+
+              if [ "${newest_is_newer}" = "true" ]; then
+                echo "Already up to date at Antigravity CLI \`${current_version}\` (latest upstream \`${newest_ver}\`, published \`${newest_pub}\`, is still within the ${COOLDOWN_DAYS}-day cooldown)." >> "${GITHUB_STEP_SUMMARY}"
+              else
+                echo "Already up to date at Antigravity CLI \`${current_version}\`." >> "${GITHUB_STEP_SUMMARY}"
+              fi
+              exit 0
+            fi
+          fi
+
+          upstream_version="$(printf '%s' "${selected_json}" | jq -r '.tag_name | sub("^v"; "")')"
+          published_at="$(printf '%s' "${selected_json}" | jq -r '.published_at // ""')"
+          release_url="$(printf '%s' "${selected_json}" | jq -r '.html_url // ""')"
+
           if [[ ! "${upstream_version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
             echo "ERROR: Unexpected Antigravity CLI version: '${upstream_version}'" >&2
             exit 1
           fi
 
-          for pair in "linux_arm64:${arm64_json}" "linux_amd64_musl:${amd64_musl_json}" "linux_arm64_musl:${arm64_musl_json}"; do
-            plat="${pair%%:*}"
-            payload="${pair#*:}"
-            plat_ver="$(printf '%s' "${payload}" | jq -r '.version')"
-            if [ "${plat_ver}" != "${upstream_version}" ]; then
-              echo "ERROR: Version mismatch for ${plat}: expected ${upstream_version}, got ${plat_ver}" >&2
-              exit 1
-            fi
-          done
-
           echo "current_version=${current_version}" >> "${GITHUB_OUTPUT}"
           echo "upstream_version=${upstream_version}" >> "${GITHUB_OUTPUT}"
+          echo "published_at=${published_at}" >> "${GITHUB_OUTPUT}"
+          echo "release_url=${release_url}" >> "${GITHUB_OUTPUT}"
 
           if [ "${current_version}" = "${upstream_version}" ]; then
             echo "has_update=false" >> "${GITHUB_OUTPUT}"
@@ -78,23 +155,25 @@ jobs:
             exit 0
           fi
 
-          echo "has_update=true" >> "${GITHUB_OUTPUT}"
-
-          jq -n \
-            --arg version "${upstream_version}" \
-            --argjson linux_amd64 "${amd64_json}" \
-            --argjson linux_arm64 "${arm64_json}" \
-            --argjson linux_amd64_musl "${amd64_musl_json}" \
-            --argjson linux_arm64_musl "${arm64_musl_json}" \
-            '{
+          manifest_json="$(printf '%s' "${selected_json}" | jq --arg version "${upstream_version}" '
+            def get_asset($name):
+              ([.assets[] | select(.name == $name)] | first) as $a
+              | if $a == null then error("Missing release asset: " + $name)
+                elif (($a.digest // "") | test("^sha256:[0-9a-f]{64}$") | not) then error("Missing or invalid sha256 digest for: " + $name)
+                else { url: $a.browser_download_url, sha256: ($a.digest | sub("^sha256:"; "")) }
+                end;
+            {
               version: $version,
               platforms: {
-                linux_amd64: { url: $linux_amd64.url, sha512: $linux_amd64.sha512 },
-                linux_arm64: { url: $linux_arm64.url, sha512: $linux_arm64.sha512 },
-                linux_amd64_musl: { url: $linux_amd64_musl.url, sha512: $linux_amd64_musl.sha512 },
-                linux_arm64_musl: { url: $linux_arm64_musl.url, sha512: $linux_arm64_musl.sha512 }
+                linux_amd64: get_asset("agy_cli_linux_x64.tar.gz"),
+                linux_arm64: get_asset("agy_cli_linux_arm64.tar.gz"),
+                linux_amd64_musl: get_asset("agy_cli_linux_x64_musl.tar.gz"),
+                linux_arm64_musl: get_asset("agy_cli_linux_arm64_musl.tar.gz")
               }
-            }' > src/antigravity-cli/pinned-manifests.json
+            }
+          ')"
+
+          printf '%s\n' "${manifest_json}" > src/antigravity-cli/pinned-manifests.json
 
           tmp_json="$(mktemp)"
           jq --arg v "${upstream_version}" '
@@ -103,6 +182,8 @@ jobs:
             | .options.version.proposals = [$v, "latest"]
           ' src/antigravity-cli/devcontainer-feature.json > "${tmp_json}"
           mv "${tmp_json}" src/antigravity-cli/devcontainer-feature.json
+
+          echo "has_update=true" >> "${GITHUB_OUTPUT}"
 
       - name: Create or update version bump PR
         if: steps.check.outputs.has_update == 'true'
@@ -114,7 +195,9 @@ jobs:
           commit-message: "chore(antigravity-cli): bump to ${{ steps.check.outputs.upstream_version }}"
           title: "chore(antigravity-cli): bump to ${{ steps.check.outputs.upstream_version }}"
           body: |
-            Updates `antigravity-cli` from `${{ steps.check.outputs.current_version }}` to `${{ steps.check.outputs.upstream_version }}` (including SHA-512 release manifests in `src/antigravity-cli/pinned-manifests.json`).
+            Updates `antigravity-cli` from `${{ steps.check.outputs.current_version }}` to `${{ steps.check.outputs.upstream_version }}` (published `${{ steps.check.outputs.published_at }}`, with SHA-256 release digests in `src/antigravity-cli/pinned-manifests.json`).
+
+            Release notes: ${{ steps.check.outputs.release_url }}
 
             Merging this PR triggers `Release Features`, which tests and publishes `antigravity-cli:${{ steps.check.outputs.upstream_version }}` to GHCR.
 
@@ -128,6 +211,8 @@ jobs:
         id: check
         env:
           REQUESTED_VERSION: ${{ inputs.squad_version || 'latest' }}
+          SKIP_COOLDOWN: ${{ inputs.skip_cooldown || false }}
+          COOLDOWN_DAYS: "7"
         shell: bash
         run: |
           set -euo pipefail
@@ -138,7 +223,94 @@ jobs:
           fi
 
           current_version="$(jq -r '.version' src/squad-cli/devcontainer-feature.json)"
-          upstream_version="$(curl -fsSL "https://registry.npmjs.org/@bradygaster/squad-cli/${REQUESTED_VERSION}" | jq -r '.version')"
+          now_epoch="$(date -u +%s)"
+          cutoff_epoch=$((now_epoch - COOLDOWN_DAYS * 86400))
+
+          tmp_packument="$(mktemp)"
+          trap 'rm -f "${tmp_packument}"' EXIT
+          curl -fsSL "https://registry.npmjs.org/@bradygaster/squad-cli" -o "${tmp_packument}"
+
+          if [ "${REQUESTED_VERSION}" != "latest" ]; then
+            result_json="$(jq -c --arg req "${REQUESTED_VERSION}" '
+              if .versions[$req] == null then
+                error("Version not found on npm: " + $req)
+              else
+                {
+                  selected_version: .versions[$req].version,
+                  selected_published_at: (.time[$req] // "")
+                }
+              end
+            ' "${tmp_packument}")"
+            upstream_version="$(printf '%s' "${result_json}" | jq -r '.selected_version')"
+            published_at="$(printf '%s' "${result_json}" | jq -r '.selected_published_at')"
+          else
+            result_json="$(jq -c \
+              --arg curr "${current_version}" \
+              --argjson cutoff "${cutoff_epoch}" \
+              --arg skip "${SKIP_COOLDOWN}" \
+              '
+              def parse_ts: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
+              def parse_semver: split(".") | map(tonumber);
+              def is_newer($cand; $curr_str):
+                ($curr_str | split("-")) as $cp
+                | ($cp[0] | parse_semver) as $ct
+                | (($cp | length) > 1) as $cpre
+                | ($cand > $ct) or ($cand == $ct and $cpre);
+
+              (.time // {}) as $time
+              | (.["dist-tags"].latest // "") as $latest_tag
+              | (if ($latest_tag | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) then ($latest_tag | parse_semver) else null end) as $latest_semver
+              | [
+                  .versions
+                  | to_entries[]
+                  | select(.key | test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))
+                  | select((.value.deprecated // "") == "")
+                  | select($time[.key] != null)
+                  | {
+                      version: .key,
+                      semver: (.key | parse_semver),
+                      published_at: $time[.key],
+                      published_epoch: ($time[.key] | parse_ts)
+                    }
+                  | select($latest_semver == null or .semver <= $latest_semver)
+                ] as $valid
+              | ($valid | sort_by(.semver) | last // null) as $newest
+              | (
+                  $valid
+                  | map(select(($skip == "true" or .published_epoch <= $cutoff) and is_newer(.semver; $curr)))
+                  | sort_by(.semver)
+                  | last // null
+                ) as $selected
+              | {
+                  selected_version: ($selected.version // ""),
+                  selected_published_at: ($selected.published_at // ""),
+                  newest_version: ($newest.version // ""),
+                  newest_published_at: ($newest.published_at // ""),
+                  newest_is_newer: (if $newest != null then is_newer($newest.semver; $curr) else false end)
+                }
+              ' "${tmp_packument}")"
+
+            upstream_version="$(printf '%s' "${result_json}" | jq -r '.selected_version')"
+            published_at="$(printf '%s' "${result_json}" | jq -r '.selected_published_at')"
+
+            if [ -z "${upstream_version}" ]; then
+              newest_ver="$(printf '%s' "${result_json}" | jq -r '.newest_version')"
+              newest_pub="$(printf '%s' "${result_json}" | jq -r '.newest_published_at')"
+              newest_is_newer="$(printf '%s' "${result_json}" | jq -r '.newest_is_newer')"
+
+              echo "current_version=${current_version}" >> "${GITHUB_OUTPUT}"
+              echo "upstream_version=${current_version}" >> "${GITHUB_OUTPUT}"
+              echo "has_update=false" >> "${GITHUB_OUTPUT}"
+
+              if [ "${newest_is_newer}" = "true" ]; then
+                echo "Already up to date at @bradygaster/squad-cli \`${current_version}\` (latest upstream \`${newest_ver}\`, published \`${newest_pub}\`, is still within the ${COOLDOWN_DAYS}-day cooldown)." >> "${GITHUB_STEP_SUMMARY}"
+              else
+                echo "Already up to date at @bradygaster/squad-cli \`${current_version}\`." >> "${GITHUB_STEP_SUMMARY}"
+              fi
+              exit 0
+            fi
+          fi
+
           if [[ ! "${upstream_version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
             echo "ERROR: Unexpected @bradygaster/squad-cli version resolved: '${upstream_version}'" >&2
             exit 1
@@ -146,6 +318,7 @@ jobs:
 
           echo "current_version=${current_version}" >> "${GITHUB_OUTPUT}"
           echo "upstream_version=${upstream_version}" >> "${GITHUB_OUTPUT}"
+          echo "published_at=${published_at}" >> "${GITHUB_OUTPUT}"
 
           if [ "${current_version}" = "${upstream_version}" ]; then
             echo "has_update=false" >> "${GITHUB_OUTPUT}"
@@ -173,6 +346,8 @@ jobs:
           commit-message: "chore(squad-cli): bump to ${{ steps.check.outputs.upstream_version }}"
           title: "chore(squad-cli): bump to ${{ steps.check.outputs.upstream_version }}"
           body: |
-            Updates `squad-cli` from `${{ steps.check.outputs.current_version }}` to `${{ steps.check.outputs.upstream_version }}` (`@bradygaster/squad-cli`).
+            Updates `squad-cli` from `${{ steps.check.outputs.current_version }}` to `${{ steps.check.outputs.upstream_version }}` (`@bradygaster/squad-cli`, published `${{ steps.check.outputs.published_at }}`).
+
+            Package: https://www.npmjs.com/package/@bradygaster/squad-cli/v/${{ steps.check.outputs.upstream_version }}
 
             Merging this PR triggers `Release Features`, which tests and publishes `squad-cli:${{ steps.check.outputs.upstream_version }}` to GHCR.
