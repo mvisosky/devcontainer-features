@@ -14,12 +14,17 @@ on:
           - all
           - antigravity-cli
           - squad-cli
+          - uv
       antigravity_version:
         description: "Specific Antigravity CLI version to target (default: latest)"
         type: string
         default: "latest"
       squad_version:
         description: "Specific @bradygaster/squad-cli version to target (default: latest)"
+        type: string
+        default: "latest"
+      uv_version:
+        description: "Specific uv version to target (default: latest)"
         type: string
         default: "latest"
       skip_cooldown:
@@ -351,3 +356,169 @@ jobs:
             Package: https://www.npmjs.com/package/@bradygaster/squad-cli/v/${{ steps.check.outputs.upstream_version }}
 
             Merging this PR triggers `Release Features`, which tests and publishes `squad-cli:${{ steps.check.outputs.upstream_version }}` to GHCR.
+
+  uv:
+    if: github.event_name == 'schedule' || inputs.feature == 'all' || inputs.feature == 'uv'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check upstream uv version
+        id: check
+        env:
+          REQUESTED_VERSION: ${{ inputs.uv_version || 'latest' }}
+          SKIP_COOLDOWN: ${{ inputs.skip_cooldown || false }}
+          COOLDOWN_DAYS: "7"
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          REQUESTED_VERSION="${REQUESTED_VERSION#v}"
+          if [[ ! "${REQUESTED_VERSION}" =~ ^(latest|[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?)$ ]]; then
+            echo "ERROR: Invalid requested uv version: '${REQUESTED_VERSION}'" >&2
+            exit 1
+          fi
+
+          current_version="$(jq -r '.version' src/uv/devcontainer-feature.json)"
+          now_epoch="$(date -u +%s)"
+          cutoff_epoch=$((now_epoch - COOLDOWN_DAYS * 86400))
+
+          tmp_release="$(mktemp)"
+          trap 'rm -f "${tmp_release}"' EXIT
+
+          if [ "${REQUESTED_VERSION}" != "latest" ]; then
+            gh api "repos/astral-sh/uv/releases/tags/${REQUESTED_VERSION}" > "${tmp_release}"
+            selected_json="$(cat "${tmp_release}")"
+          else
+            gh api "repos/astral-sh/uv/releases?per_page=100" > "${tmp_release}"
+
+            result_json="$(jq -c \
+              --arg curr "${current_version}" \
+              --argjson cutoff "${cutoff_epoch}" \
+              --arg skip "${SKIP_COOLDOWN}" \
+              '
+              def parse_ts: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
+              def parse_semver: split(".") | map(tonumber);
+              def is_newer($cand; $curr_str):
+                ($curr_str | split("-")) as $cp
+                | ($cp[0] | parse_semver) as $ct
+                | (($cp | length) > 1) as $cpre
+                | ($cand > $ct) or ($cand == $ct and $cpre);
+              def has_all_assets:
+                (.assets // []) as $a
+                | [
+                    "uv-x86_64-unknown-linux-gnu.tar.gz",
+                    "uv-aarch64-unknown-linux-gnu.tar.gz",
+                    "uv-x86_64-unknown-linux-musl.tar.gz",
+                    "uv-aarch64-unknown-linux-musl.tar.gz"
+                  ]
+                | all(. as $name | any($a[]; .name == $name and (.browser_download_url // "") != "" and ((.digest // "") | startswith("sha256:"))));
+
+              [
+                .[]
+                | select((.draft | not) and (.prerelease | not) and (.published_at != null))
+                | . + { normalized_version: (.tag_name | sub("^v"; "")) }
+                | select(.normalized_version | test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))
+                | select(has_all_assets)
+                | . + { semver: (.normalized_version | parse_semver), published_epoch: (.published_at | parse_ts) }
+              ] as $valid
+              | ($valid | sort_by(.semver) | last // null) as $newest
+              | (
+                  $valid
+                  | map(select(($skip == "true" or .published_epoch <= $cutoff) and is_newer(.semver; $curr)))
+                  | sort_by(.semver)
+                  | last // null
+                ) as $selected
+              | {
+                  selected: $selected,
+                  newest_version: ($newest.normalized_version // ""),
+                  newest_published_at: ($newest.published_at // ""),
+                  newest_is_newer: (if $newest != null then is_newer($newest.semver; $curr) else false end)
+                }
+              ' "${tmp_release}")"
+
+            selected_json="$(printf '%s' "${result_json}" | jq -c '.selected')"
+            if [ "${selected_json}" = "null" ]; then
+              newest_ver="$(printf '%s' "${result_json}" | jq -r '.newest_version')"
+              newest_pub="$(printf '%s' "${result_json}" | jq -r '.newest_published_at')"
+              newest_is_newer="$(printf '%s' "${result_json}" | jq -r '.newest_is_newer')"
+
+              echo "current_version=${current_version}" >> "${GITHUB_OUTPUT}"
+              echo "upstream_version=${current_version}" >> "${GITHUB_OUTPUT}"
+              echo "has_update=false" >> "${GITHUB_OUTPUT}"
+
+              if [ "${newest_is_newer}" = "true" ]; then
+                echo "Already up to date at uv \`${current_version}\` (latest upstream \`${newest_ver}\`, published \`${newest_pub}\`, is still within the ${COOLDOWN_DAYS}-day cooldown)." >> "${GITHUB_STEP_SUMMARY}"
+              else
+                echo "Already up to date at uv \`${current_version}\`." >> "${GITHUB_STEP_SUMMARY}"
+              fi
+              exit 0
+            fi
+          fi
+
+          upstream_version="$(printf '%s' "${selected_json}" | jq -r '.tag_name | sub("^v"; "")')"
+          published_at="$(printf '%s' "${selected_json}" | jq -r '.published_at // ""')"
+          release_url="$(printf '%s' "${selected_json}" | jq -r '.html_url // ""')"
+
+          if [[ ! "${upstream_version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
+            echo "ERROR: Unexpected uv version: '${upstream_version}'" >&2
+            exit 1
+          fi
+
+          echo "current_version=${current_version}" >> "${GITHUB_OUTPUT}"
+          echo "upstream_version=${upstream_version}" >> "${GITHUB_OUTPUT}"
+          echo "published_at=${published_at}" >> "${GITHUB_OUTPUT}"
+          echo "release_url=${release_url}" >> "${GITHUB_OUTPUT}"
+
+          if [ "${current_version}" = "${upstream_version}" ]; then
+            echo "has_update=false" >> "${GITHUB_OUTPUT}"
+            echo "Already up to date at uv \`${current_version}\`." >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+
+          manifest_json="$(printf '%s' "${selected_json}" | jq --arg version "${upstream_version}" '
+            def get_asset($name):
+              ([.assets[] | select(.name == $name)] | first) as $a
+              | if $a == null then error("Missing release asset: " + $name)
+                elif (($a.digest // "") | test("^sha256:[0-9a-f]{64}$") | not) then error("Missing or invalid sha256 digest for: " + $name)
+                else { url: $a.browser_download_url, sha256: ($a.digest | sub("^sha256:"; "")) }
+                end;
+            {
+              version: $version,
+              platforms: {
+                linux_amd64: get_asset("uv-x86_64-unknown-linux-gnu.tar.gz"),
+                linux_arm64: get_asset("uv-aarch64-unknown-linux-gnu.tar.gz"),
+                linux_amd64_musl: get_asset("uv-x86_64-unknown-linux-musl.tar.gz"),
+                linux_arm64_musl: get_asset("uv-aarch64-unknown-linux-musl.tar.gz")
+              }
+            }
+          ')"
+
+          printf '%s\n' "${manifest_json}" > src/uv/pinned-manifests.json
+
+          tmp_json="$(mktemp)"
+          jq --arg v "${upstream_version}" '
+            .version = $v
+            | .options.version.default = $v
+            | .options.version.proposals = [$v, "latest"]
+          ' src/uv/devcontainer-feature.json > "${tmp_json}"
+          mv "${tmp_json}" src/uv/devcontainer-feature.json
+
+          echo "has_update=true" >> "${GITHUB_OUTPUT}"
+
+      - name: Create or update version bump PR
+        if: steps.check.outputs.has_update == 'true'
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+        with:
+          token: ${{ secrets.PR_AUTOMATION_TOKEN || secrets.GITHUB_TOKEN }}
+          branch: bump/uv
+          delete-branch: true
+          commit-message: "chore(uv): bump to ${{ steps.check.outputs.upstream_version }}"
+          title: "chore(uv): bump to ${{ steps.check.outputs.upstream_version }}"
+          body: |
+            Updates `uv` from `${{ steps.check.outputs.current_version }}` to `${{ steps.check.outputs.upstream_version }}` (published `${{ steps.check.outputs.published_at }}`, with SHA-256 release digests in `src/uv/pinned-manifests.json`).
+
+            Release notes: ${{ steps.check.outputs.release_url }}
+
+            Merging this PR triggers `Release Features`, which tests and publishes `uv:${{ steps.check.outputs.upstream_version }}` to GHCR.

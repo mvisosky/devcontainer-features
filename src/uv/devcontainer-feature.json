@@ -1,0 +1,22 @@
+{
+  "id": "uv",
+  "version": "0.14.0",
+  "name": "uv (Python Package Manager)",
+  "description": "Installs Astral's uv and uvx binaries into /usr/local/bin with SHA-256 verification.",
+  "documentationURL": "https://docs.astral.sh/uv/",
+  "options": {
+    "version": {
+      "type": "string",
+      "proposals": [
+        "0.14.0",
+        "latest"
+      ],
+      "default": "0.14.0",
+      "description": "uv version to install (semver or 'latest'). Defaults to the feature's pinned upstream CLI version."
+    }
+  },
+  "installsAfter": [
+    "ghcr.io/devcontainers/features/common-utils",
+    "ghcr.io/devcontainers/features/python"
+  ]
+}

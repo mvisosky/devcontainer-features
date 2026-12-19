@@ -74,6 +74,18 @@ jobs:
             feature: squad-cli
             base_image: mcr.microsoft.com/devcontainers/javascript-node:22-bookworm
             extra_args: ""
+          - name: uv (Debian Bookworm)
+            feature: uv
+            base_image: mcr.microsoft.com/devcontainers/base:bookworm
+            extra_args: --skip-scenarios
+          - name: uv (Ubuntu Noble)
+            feature: uv
+            base_image: mcr.microsoft.com/devcontainers/base:ubuntu
+            extra_args: --skip-scenarios
+          - name: uv (Alpine)
+            feature: uv
+            base_image: mcr.microsoft.com/devcontainers/base:alpine
+            extra_args: --skip-scenarios
     name: Test ${{ matrix.name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

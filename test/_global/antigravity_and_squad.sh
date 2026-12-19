@@ -7,6 +7,10 @@ check "agy is installed" command -v agy
 check "agy prints version" agy --version
 check "squad is installed" command -v squad
 check "squad prints version" squad --version
+check "uv is installed" command -v uv
+check "uv prints version" uv --version
+check "uvx is installed" command -v uvx
+check "uvx prints version" uvx --version
 check "gh is installed" command -v gh
 check "copilot is installed" command -v copilot
 
