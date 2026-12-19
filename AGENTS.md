@@ -4,25 +4,25 @@ Guidelines for coding agents working in this repository. For user-facing usage a
 
 ## Repository Layout
 
-- `src/<feature>/` — Standalone Dev Container Features (`antigravity-cli`, `squad-cli`). Each contains `devcontainer-feature.json` and `install.sh` (plus `pinned-manifests.json` for `antigravity-cli`).
+- `src/<feature>/` — Standalone Dev Container Features (`antigravity-cli`, `squad-cli`, `uv`). Each contains `devcontainer-feature.json` and `install.sh` (plus `pinned-manifests.json` for `antigravity-cli` and `uv`).
 - `test/<feature>/` and `test/_global/` — `devcontainer features test` verification scripts and scenario definitions.
 - `.github/workflows/`:
-  - `test.yaml` — PR and reusable test suite (Debian Bookworm, Ubuntu Noble, and global scenarios).
+  - `test.yaml` — PR and reusable test suite (Debian Bookworm, Ubuntu Noble, Alpine, and global scenarios).
   - `release.yaml` — Runs `test.yaml` and publishes `./src` to GHCR via `devcontainers/action` (with `contents: write` so the action pushes its built-in `feature_<id>_<version>` Git tags).
-  - `check-upstream.yml` — Checks upstream CLI releases (`google-antigravity/antigravity-cli` GitHub Releases via `gh api` and `@bradygaster/squad-cli` on npm) with a 7-day release cooldown and opens/updates bump PRs.
+  - `check-upstream.yml` — Checks upstream CLI releases (`google-antigravity/antigravity-cli` and `astral-sh/uv` GitHub Releases via `gh api`, and `@bradygaster/squad-cli` on npm) with a 7-day release cooldown and opens/updates bump PRs.
 - `.github/dependabot.yml` — Runs weekly (Sundays `09:21 UTC`, 7-day cooldown) to open PRs updating commit-SHA-pinned GitHub Actions in `.github/workflows/`.
 
 ## Core Invariants
 
 1. **1:1 Upstream Versioning**
    - Each feature's `.version`, `.options.version.default`, and `.options.version.proposals` (`[<version>, "latest"]`) in `src/<feature>/devcontainer-feature.json` must match its upstream CLI version 1:1.
-   - For `antigravity-cli`, `src/antigravity-cli/pinned-manifests.json` **must stay strictly in sync** with `devcontainer-feature.json` and include `url` + checksum (`sha256`, or legacy `sha512`) for all four targets: `linux_amd64`, `linux_arm64`, `linux_amd64_musl`, and `linux_arm64_musl`.
+   - For `antigravity-cli` and `uv`, `src/<feature>/pinned-manifests.json` **must stay strictly in sync** with `devcontainer-feature.json` and include `url` + checksum (`sha256`, or legacy `sha512` for `antigravity-cli`) for all four targets: `linux_amd64`, `linux_arm64`, `linux_amd64_musl`, and `linux_arm64_musl`.
    - For `squad-cli`, preserve the Node.js `>= 22.5.0` precondition check and `installsAfter: ["ghcr.io/devcontainers/features/node"]`.
 
 2. **Minimal Base Image Compatibility (`install.sh`)**
-   - Keep `install.sh` scripts compatible with minimal Linux containers (`apt-get`, `apk`, `dnf`, `microdnf` for `antigravity-cli`).
-   - Do **not** introduce a `jq` dependency in `src/antigravity-cli/install.sh` — it intentionally uses `awk`/`sed` so minimal images do not need `jq` installed.
-   - Always verify checksums (`sha256sum` or `sha512sum`) when installing from `pinned-manifests.json`, and verify the installed CLI version (`agy --version` / `squad --version`) when a specific version is requested.
+   - Keep `install.sh` scripts compatible with minimal Linux containers (`apt-get`, `apk`, `dnf`, `microdnf` for `antigravity-cli` and `uv`).
+   - Do **not** introduce a `jq` dependency in `src/antigravity-cli/install.sh` or `src/uv/install.sh` — they intentionally use `awk`/`sed` so minimal images do not need `jq` installed.
+   - Always verify checksums (`sha256sum` or `sha512sum`) when installing from `pinned-manifests.json`, and verify the installed CLI version (`agy --version` / `squad --version` / `uv --version`) when a specific version is requested.
 
 3. **Line Endings & File Modes (Windows Authoring)**
    - Keep **LF** line endings in all scripts, JSON, YAML, and Markdown files (enforced by `.gitattributes`). Never introduce CRLF into `.sh` files.
@@ -45,6 +45,9 @@ Guidelines for coding agents working in this repository. For user-facing usage a
   devcontainer features test --features antigravity-cli --base-image mcr.microsoft.com/devcontainers/base:bookworm --skip-scenarios --skip-duplicated .
   devcontainer features test --features antigravity-cli --base-image mcr.microsoft.com/devcontainers/base:ubuntu --skip-scenarios --skip-duplicated .
   devcontainer features test --features squad-cli --base-image mcr.microsoft.com/devcontainers/javascript-node:22-bookworm --skip-duplicated .
+  devcontainer features test --features uv --base-image mcr.microsoft.com/devcontainers/base:bookworm --skip-scenarios --skip-duplicated .
+  devcontainer features test --features uv --base-image mcr.microsoft.com/devcontainers/base:ubuntu --skip-scenarios --skip-duplicated .
+  devcontainer features test --features uv --base-image mcr.microsoft.com/devcontainers/base:alpine --skip-scenarios --skip-duplicated .
   devcontainer features test --global-scenarios-only .
   ```
 - When changing workflows or scripts without running container tests locally, verify JSON syntax, shell syntax, and LF line endings before finishing.
